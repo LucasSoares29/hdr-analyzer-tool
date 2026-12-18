@@ -102,10 +102,8 @@ hdr_tool/
    python main.py "image.jxr"
    ```
 
-   Abaixo está o exemplo de `image.jxr` (convertida para SDR apenas para visualização no navegador):
-   ![Exemplo SDR](screenshots/example_sdr.png)
-
-   Se seu navegador suportar, eis a mesma imagem em PNG 16-bit HDR no formato original BT.2100 PQ:
+   Abaixo está o exemplo de `image.jxr` em PNG 16-bit HDR no formato original BT.2100 PQ 
+   (Habilite o HDR no Windows para visualizar em HDR - <kbd>ALT</kbd> + <kbd>Windows</kbd> + <kbd>B</kbd>):
    ![Exemplo HDR](screenshots/example_bt2100_pq.png)
 
    Ao processar uma imagem `.jxr`, o script executa automaticamente as seguintes etapas:
@@ -246,10 +244,8 @@ hdr_tool/
    python main.py "image.jxr"
    ```
 
-   Below is a sample `image.jxr` (converted to SDR solely for browser preview):
-   ![SDR Preview](screenshots/example_sdr.png)
-
-   If your browser supports, here is the sample in PNG 16-bit HDR format in BT.2100 PQ:
+   Here is the `image.jxr` sample in PNG 16-bit HDR format in BT.2100 PQ 
+   (Please, enable HDR in Windows to visualize the screenshot in HDR - <kbd>ALT</kbd> + <kbd>Windows</kbd> + <kbd>B</kbd>):
    ![Exemplo HDR](screenshots/example_bt2100_pq.png)
 
    When processing a `.jxr` image, the script automatically performs the following steps:
