@@ -105,6 +105,9 @@ hdr_tool/
    Abaixo está o exemplo de `image.jxr` (convertida para SDR apenas para visualização no navegador):
    ![Exemplo SDR](screenshots/example_sdr.png)
 
+   Se seu navegador suportar, eis a mesma imagem em PNG 16-bit HDR no formato original BT.2100 PQ:
+   ![Exemplo HDR](screenshots/example_bt2100_pq.png)
+
    Ao processar uma imagem `.jxr`, o script executa automaticamente as seguintes etapas:
    - Calcula os metadados HDR reais (`MaxCLL` e `MaxFALL`) em nits.
    - Converte e exporta a imagem para **PNG 16-bit** (com quantização 10-bit e chunks `cICP`/`mDCV`/`cLLI`) seguindo a curva **BT.2100 PQ** (`_bt2100_pq.png`).
@@ -245,6 +248,9 @@ hdr_tool/
 
    Below is a sample `image.jxr` (converted to SDR solely for browser preview):
    ![SDR Preview](screenshots/example_sdr.png)
+
+   If your browser supports, here is the sample in PNG 16-bit HDR format in BT.2100 PQ:
+   ![Exemplo HDR](screenshots/example_bt2100_pq.png)
 
    When processing a `.jxr` image, the script automatically performs the following steps:
    - Computes real HDR metadata (`MaxCLL` and `MaxFALL`) in nits.
