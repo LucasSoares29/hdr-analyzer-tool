@@ -16,9 +16,9 @@ Principais recursos:
 - **Proteção contra SDR 8-bit e falhas de 16-bit:** emite alertas explícitos para PNG 8-bit sem `cICP` HDR ou falhas de leitura 16-bit via `imagecodecs`, com bloqueio estrito via `--strict-hdr`.
 - **Cálculo de metadados HDR:** calcula `MaxCLL` e `MaxFALL` reais em nits.
 - **Conversão HDR → SDR 8-bit (`_sdr.png`):** aplica *tone mapping* selecionável (`mobius`, `hable`, `reinhard`, `clip`) com branco SDR fixo em `203 nits` e pico HDR automático via `MaxCLL`.
-- **Heatmap de luminância (`_heatmap.png`):** gera mapa de calor em escala configurável de nits via `.ini` externo (`heatmap_bands.ini`, `--heatmap-config`, `--heatmap-bands`) com legenda em 2 tamanhos e suporte a `pt-br` / `en`.
+- **Heatmap de luminância (`_heatmap.png`):** gera mapa de calor em escala configurável de nits via `.ini` externo (`heatmap_bands.ini`, `--heatmap-config`, `--heatmap-bands`), com faixas contínuas de *highlights* (`1k–2k`, `2k–4k`, `4k–10k`), legenda em 2 tamanhos e suporte a `pt-br` / `en`.
 - **Análise de Gamut (`_gamut_analysis.png`):** calcula a cobertura real fora de Rec.709 (P3-only e Rec.2020-only) no espaço CIE 1931 `(x, y)`, com mini diagrama cromático na legenda e composição visual sobre base SDR *tone-mapped* (reaproveitando `sdr_rgb8` quando disponível para evitar *highlights* lavados).
-- **RGB Parade (`_parade.png`):** exporta escopo RGB Parade em escala logarítmica de nits (pico configurável até **`10000 nits`**) com largura exata no *canvas*, *ticks* adaptativos e linha branca horizontal em `203 nits` (*diffuse white*).
+- **RGB Parade (`_parade.png`):** exporta escopo RGB Parade em escala logarítmica de nits (pico configurável até **`10000 nits`**) com **auto-escala automática para `10000 nits`** sempre que a imagem contiver picos acima do teto solicitado (ex.: `> 1000 nits`), largura exata no *canvas*, *ticks* adaptativos e linha branca horizontal em `203 nits` (*diffuse white*).
 - **Suporte a idiomas (`--lang`):** permite alternar entre `pt-br` (padrão) e `en` nos overlays das imagens, nas mensagens do terminal e no `--help` / erros do `argparse`.
 
 ---
@@ -31,6 +31,7 @@ hdr_tool/
 ├── pytest.ini
 ├── requirements.txt
 ├── heatmap_bands.ini
+├── LICENSE
 ├── .github/
 │   └── workflows/
 │       └── tests.yml
@@ -67,16 +68,16 @@ hdr_tool/
 - **`pytest.ini`**: configura `pythonpath = .` e `testpaths = tests` para execução direta do `pytest`.
 - **`.github/workflows/tests.yml`**: pipeline de CI no GitHub Actions que instala dependências e executa `pytest -v` em `push` e `pull_request`.
 - **`requirements.txt`**: lista as dependências externas necessárias para executar o projeto (`numpy`, `Pillow`, `imagecodecs`).
-- **`src/pipeline.py`**: orquestra todo o fluxo de processamento — carga da imagem (repassando `strict_hdr`), detecção/aplicação de EOTF, cálculo de metadados HDR, exportação PNG PQ (incluindo re-codificação de HLG), conversão SDR, reaproveitamento de preview SDR no gamut, geração de heatmap, gamut, RGB Parade e salvamento dos arquivos.
+- **`src/pipeline.py`**: orquestra todo o fluxo de processamento — carga da imagem (repassando `strict_hdr`), detecção/aplicação de EOTF, cálculo de metadados HDR, exportação PNG PQ (incluindo re-codificação de HLG), conversão SDR, reaproveitamento de preview SDR no gamut, geração de heatmap, gamut, RGB Parade (com `auto_scale_above_1000=True`) e salvamento dos arquivos.
 - **`src/core/colorimetry.py`**: define constantes colorimétricas (D65, primárias Rec.2020, Rec.709 e Display P3, locus espectral CIE 1931) e constrói as matrizes de conversão entre espaços de cor.
 - **`src/core/transfer_functions.py`**: implementa as funções de transferência SMPTE ST 2084 (PQ) e ITU-R BT.2100 (HLG), além da heurística de detecção automática de EOTF.
 - **`src/core/tone_mapping.py`**: implementa os algoritmos de *tone mapping* HDR → SDR (`mobius`, `hable`, `reinhard` e `clip`), dessaturação suave nos *highlights* e normalização do nome do arquivo `_sdr.png`.
 - **`src/core/i18n.py`**: centraliza textos do CLI (`help`), mensagens de console, alertas de 8-bit/16-bit e erros nos idiomas `pt-br` e `en`.
 - **`src/io_hdr/image_loader.py`**: carrega imagens `.png` (preservando 16-bit via `imagecodecs` com aviso/erro explícito em caso de falha ou ausência em vez de queda silenciosa para 8-bit) e decodifica `.jxr` (`scRGB` linear) convertendo para Rec.2020 / BT.2100 PQ sem cortar cores fora do Rec.709.
 - **`src/io_hdr/hdr_png_writer.py`**: calcula `MaxCLL` / `MaxFALL` e exporta PNG 16-bit (com quantização limpa em 10-bit) injetando os chunks oficiais `cICP`, `mDCV` (primárias na ordem **R, G, B** + D65) e `cLLI`.
-- **`src/analysis/nit_heatmap.py`**: carrega faixas customizadas de `.ini`, mapeia luminância linear (nits) para faixas de cor em RGB e gera a barra de cores (*colorbar*) de referência.
+- **`src/analysis/nit_heatmap.py`**: carrega faixas customizadas de `.ini` (incluindo gradientes contínuos para `1k–2k`, `2k–4k` e `4k–10k`), mapeia luminância linear (nits) para faixas de cor em RGB e gera a barra de cores (*colorbar*) de referência.
 - **`src/analysis/gamut_analysis.py`**: realiza o teste geométrico real no diagrama CIE 1931 `(x, y)` (convertendo primárias para array NumPy no teste baricêntrico) e compõe o mapa visual sobre base SDR *tone-mapped*.
-- **`src/analysis/rgb_parade.py`**: gera o escopo RGB Parade vetorizado em escala logarítmica de nits (até `10000 nits`), com ajuste exato de largura no *canvas*, *ticks* adaptativos e linha de *diffuse white* (`203 nits`).
+- **`src/analysis/rgb_parade.py`**: gera o escopo RGB Parade vetorizado em escala logarítmica de nits (até `10000 nits`), com `resolve_parade_max_nits()` para **auto-escala até `10000 nits`** quando há picos acima do teto solicitado, ajuste exato de largura no *canvas*, *ticks* adaptativos e linha de *diffuse white* (`203 nits`).
 - **`src/analysis/overlays.py`**: desenha as legendas do heatmap e do mapa de gamut com suporte a escala (`normal` e `large` 2x) e idioma (`pt-br` e `en`).
 
 ---
@@ -107,6 +108,7 @@ O que é testado em cada arquivo da aba `tests/`:
 - **`tests/test_heatmap_bands_and_scopes.py`**:
   - Carregamento de faixas padrão e `.ini` customizado (`band_count`, `linear`/`log10`, cores hex e RGB, override por `--heatmap-bands`).
   - Dimensões exatas do RGB Parade `(680, 1280, 3)`, presença da linha de referência em `203 nits` e suporte até `10000 nits`.
+  - Auto-escala do RGB Parade (`resolve_parade_max_nits()`): mantém `1000 nits` para picos `<= 1000`, expande automaticamente para `10000 nits` quando há picos `> 1000` e respeita `auto_scale_above_1000=False`.
   - Escalas (`normal`/`large`) e idiomas (`pt-br`/`en`) nos overlays de heatmap e gamut.
 - **`tests/test_cli_pipeline.py`**:
   - Entradas inválidas (arquivo inexistente e extensão não suportada).
@@ -162,7 +164,7 @@ O que é testado em cada arquivo da aba `tests/`:
    - Converte e exporta a imagem para **PNG 16-bit** (com quantização 10-bit e chunks `cICP`/`mDCV`/`cLLI`) seguindo a curva **BT.2100 PQ** (`_bt2100_pq.png`).
    - Gera o **Heatmap de luminância** em PNG 8-bit (`_heatmap.png`).
    - Gera a **Análise de Gamut** em PNG 8-bit (`_gamut_analysis.png`).
-   - Gera o **RGB Parade** em PNG 8-bit (`_parade.png`).
+   - Gera o **RGB Parade** em PNG 8-bit (`_parade.png`), expandindo automaticamente até `10000 nits` caso existam picos acima de `1000 nits`.
 
 2. **Heatmap de luminância gerado pelo script:**
    ![Heatmap](screenshots/example_heatmap.png)
@@ -194,9 +196,15 @@ python main.py "image.jxr" --convert-to-sdr --tone-mapping mobius --parade-max-n
 | `--heatmap-bands` | `int` (`>= 1`) | `None` | Quantidade de faixas do heatmap a considerar (sobrepõe `band_count` do `.ini`). |
 | `--gamut-output` | `caminho` | `<arquivo>_gamut_analysis.png` | Caminho personalizado de saída para o mapa de análise de gamut. |
 | `--parade-output` | `caminho` | `<arquivo>_parade.png` | Caminho personalizado de saída para o escopo RGB Parade. |
-| `--parade-max-nits` | `float` (`> 0` até `10000`) | `1000.0` | Define o pico máximo da escala logarítmica do RGB Parade em nits. |
+| `--parade-max-nits` | `float` (`> 0` até `10000`) | `1000.0` | Define o teto inicial da escala logarítmica do RGB Parade em nits (auto-escala para `10000` se houver picos maiores). |
 | `--legend-size` | `normal`, `large` | `normal` | Controla o tamanho das legendas no heatmap e gamut (`large` escala tudo em 2x, ideal para 4K). |
 | `--lang` | `pt-br`, `en` | `pt-br` | Define o idioma dos overlays gráficos, do `--help`/erros da CLI e das mensagens exibidas no terminal. |
+
+---
+
+### Licença
+
+Este projeto é distribuído sob a **Licença de Uso Não Comercial** descrita no arquivo [`LICENSE`](LICENSE). É permitido usar, modificar e adaptar trechos do código para fins pessoais, educacionais, de pesquisa ou outros projetos não comerciais, desde que mantida a atribuição.
 
 ---
 
@@ -212,9 +220,9 @@ Key features:
 - **8-bit SDR guard and 16-bit read protection:** emits explicit warnings for 8-bit PNGs without an HDR `cICP` chunk or `imagecodecs` 16-bit read failures, with strict rejection via `--strict-hdr`.
 - **HDR metadata calculation:** computes real `MaxCLL` and `MaxFALL` values in nits.
 - **HDR → 8-bit SDR conversion (`_sdr.png`):** applies selectable tone mapping (`mobius`, `hable`, `reinhard`, `clip`) using a fixed `203 nits` SDR white and automatic HDR peak detection via `MaxCLL`.
-- **Luminance Heatmap (`_heatmap.png`):** generates a configurable nit heatmap via external `.ini` (`heatmap_bands.ini`, `--heatmap-config`, `--heatmap-bands`) with a two-size legend and `pt-br` / `en` localization.
+- **Luminance Heatmap (`_heatmap.png`):** generates a configurable nit heatmap via external `.ini` (`heatmap_bands.ini`, `--heatmap-config`, `--heatmap-bands`), including continuous highlight bands (`1k–2k`, `2k–4k`, `4k–10k`), a two-size legend, and `pt-br` / `en` localization.
 - **Gamut Analysis (`_gamut_analysis.png`):** computes real out-of-Rec.709 coverage (P3-only and Rec.2020-only) in CIE 1931 `(x, y)` space, including a mini chromaticity plot and rendering over a tone-mapped SDR base (reusing `sdr_rgb8` when available to avoid washed-out highlights).
-- **RGB Parade (`_parade.png`):** exports a logarithmic nit-scale RGB Parade scope (configurable peak up to **`10000 nits`**) with exact canvas width, adaptive ticks, and a horizontal white line at `203 nits` (*diffuse white*).
+- **RGB Parade (`_parade.png`):** exports a logarithmic nit-scale RGB Parade scope (configurable peak up to **`10000 nits`**) with **automatic scaling to `10000 nits`** whenever the image contains peaks above the requested ceiling (e.g., `> 1000 nits`), exact canvas width, adaptive ticks, and a horizontal white line at `203 nits` (*diffuse white*).
 - **Language support (`--lang`):** switches between `pt-br` (default) and `en` for image overlays, terminal messages, and `argparse` `--help` / errors.
 
 ---
@@ -227,6 +235,7 @@ hdr_tool/
 ├── pytest.ini
 ├── requirements.txt
 ├── heatmap_bands.ini
+├── LICENSE
 ├── .github/
 │   └── workflows/
 │       └── tests.yml
@@ -263,16 +272,16 @@ hdr_tool/
 - **`pytest.ini`**: configures `pythonpath = .` and `testpaths = tests` for direct `pytest` runs.
 - **`.github/workflows/tests.yml`**: GitHub Actions CI workflow installing dependencies and running `pytest -v` on `push` and `pull_request`.
 - **`requirements.txt`**: lists third-party dependencies (`numpy`, `Pillow`, `imagecodecs`).
-- **`src/pipeline.py`**: orchestrates the full workflow — image loading (forwarding `strict_hdr`), EOTF detection/application, HDR metadata computation, PQ PNG export (including HLG re-encoding), SDR conversion, SDR preview reuse in gamut analysis, heatmap, gamut, RGB Parade generation, and file saving.
+- **`src/pipeline.py`**: orchestrates the full workflow — image loading (forwarding `strict_hdr`), EOTF detection/application, HDR metadata computation, PQ PNG export (including HLG re-encoding), SDR conversion, SDR preview reuse in gamut analysis, heatmap, gamut, RGB Parade generation (with `auto_scale_above_1000=True`), and file saving.
 - **`src/core/colorimetry.py`**: defines colorimetric constants (D65, Rec.2020, Rec.709, Display P3 primaries, CIE 1931 spectral locus) and builds color-space conversion matrices.
 - **`src/core/transfer_functions.py`**: implements SMPTE ST 2084 (PQ) and ITU-R BT.2100 (HLG) transfer functions, plus the automatic EOTF detection heuristic.
 - **`src/core/tone_mapping.py`**: implements HDR → SDR tone-mapping curves (`mobius`, `hable`, `reinhard`, `clip`), highlight desaturation, and `_sdr.png` output path normalization.
 - **`src/core/i18n.py`**: centralizes CLI `help` strings, console messages, 8-bit/16-bit warnings, and errors for `pt-br` and `en`.
 - **`src/io_hdr/image_loader.py`**: loads `.png` images (preserving 16-bit via `imagecodecs` with explicit warnings/errors on failure or missing dependency instead of silently falling back to 8-bit) and decodes linear `scRGB` `.jxr` files, converting to Rec.2020 / BT.2100 PQ without clipping wide-gamut colors.
 - **`src/io_hdr/hdr_png_writer.py`**: computes `MaxCLL` / `MaxFALL` and writes 16-bit PNG files (with clean 10-bit quantization) containing `cICP`, `mDCV` (primaries in **R, G, B** order + D65), and `cLLI` chunks.
-- **`src/analysis/nit_heatmap.py`**: loads custom `.ini` bands, maps linear luminance (nits) to RGB bands, and builds the reference colorbar.
+- **`src/analysis/nit_heatmap.py`**: loads custom `.ini` bands (including continuous gradients for `1k–2k`, `2k–4k`, and `4k–10k`), maps linear luminance (nits) to RGB bands, and builds the reference colorbar.
 - **`src/analysis/gamut_analysis.py`**: performs geometric testing on the CIE 1931 `(x, y)` diagram (converting primaries to NumPy arrays for barycentric testing) and composites the visual map over a tone-mapped SDR base.
-- **`src/analysis/rgb_parade.py`**: renders the vectorized logarithmic nit-scale RGB Parade scope (up to `10000 nits`) with exact canvas width, adaptive ticks, and a `203 nits` diffuse white line.
+- **`src/analysis/rgb_parade.py`**: renders the vectorized logarithmic nit-scale RGB Parade scope (up to `10000 nits`), featuring `resolve_parade_max_nits()` for **automatic scaling to `10000 nits`** when peaks exceed the requested ceiling, exact canvas width, adaptive ticks, and a `203 nits` diffuse white line.
 - **`src/analysis/overlays.py`**: draws heatmap and gamut legends with size scaling (`normal` and `large` 2x) and localization (`pt-br` and `en`).
 
 ---
@@ -303,6 +312,7 @@ What is covered in each file under `tests/`:
 - **`tests/test_heatmap_bands_and_scopes.py`**:
   - Default and custom `.ini` bands (`band_count`, `linear`/`log10`, hex and RGB colors, `--heatmap-bands` override).
   - Exact RGB Parade dimensions `(680, 1280, 3)`, `203 nits` reference line, and support up to `10000 nits`.
+  - RGB Parade auto-scaling (`resolve_parade_max_nits()`): stays at `1000 nits` for peaks `<= 1000`, automatically expands to `10000 nits` when peaks exceed `1000`, and respects `auto_scale_above_1000=False`.
   - Size scaling (`normal`/`large`) and languages (`pt-br`/`en`) on heatmap and gamut overlays.
 - **`tests/test_cli_pipeline.py`**:
   - Invalid inputs (missing file and unsupported extension).
@@ -358,7 +368,7 @@ What is covered in each file under `tests/`:
    - Converts and exports a **16-bit PNG** (with clean 10-bit quantization and `cICP`/`mDCV`/`cLLI` chunks) using the **BT.2100 PQ** transfer curve (`_bt2100_pq.png`).
    - Generates the **Luminance Heatmap** as an 8-bit PNG (`_heatmap.png`).
    - Generates the **Gamut Analysis** image as an 8-bit PNG (`_gamut_analysis.png`).
-   - Generates the **RGB Parade** scope as an 8-bit PNG (`_parade.png`).
+   - Generates the **RGB Parade** scope as an 8-bit PNG (`_parade.png`), automatically scaling to `10000 nits` if peaks exceed `1000 nits`.
 
 2. **Luminance heatmap generated by the script:**
    ![Heatmap](screenshots/example_heatmap.png)
@@ -390,6 +400,12 @@ python main.py "image.jxr" --convert-to-sdr --tone-mapping mobius --parade-max-n
 | `--heatmap-bands` | `int` (`>= 1`) | `None` | Number of heatmap bands to use (overrides `band_count` in `.ini`). |
 | `--gamut-output` | `path` | `<file>_gamut_analysis.png` | Custom output path for the gamut analysis image. |
 | `--parade-output` | `path` | `<file>_parade.png` | Custom output path for the RGB Parade scope. |
-| `--parade-max-nits` | `float` (`> 0` up to `10000`) | `1000.0` | Maximum peak luminance on the logarithmic RGB Parade scale (in nits). |
+| `--parade-max-nits` | `float` (`> 0` up to `10000`) | `1000.0` | Initial peak luminance ceiling on the logarithmic RGB Parade scale (auto-scales to `10000` if peaks are higher). |
 | `--legend-size` | `normal`, `large` | `normal` | Legend overlay scale for heatmap and gamut (`large` doubles size for 4K images). |
 | `--lang` | `pt-br`, `en` | `pt-br` | Language for graphical overlays, CLI `--help`/errors, and terminal output messages. |
+
+---
+
+### License
+
+This project is distributed under the **Non-Commercial License** described in the [`LICENSE`](LICENSE) file. Using, modifying, and adapting portions of the code is permitted for personal, educational, research, or other non-commercial projects, provided attribution is maintained.
