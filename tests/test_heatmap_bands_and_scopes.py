@@ -9,7 +9,7 @@ from src.analysis.nit_heatmap import (
     nit_to_rgb,
 )
 from src.analysis.overlays import add_gamut_overlay, add_nit_legend
-from src.analysis.rgb_parade import create_rgb_parade
+from src.analysis.rgb_parade import create_rgb_parade, resolve_parade_max_nits
 
 
 def test_default_bands_and_custom_ini(tmp_path):
@@ -133,3 +133,13 @@ def test_rgb_parade_supports_up_to_10000_nits():
     parade = create_rgb_parade(linear, max_nits=10000.0, diffuse_white_nits=203.0)
     assert parade.shape == (680, 1280, 3)
     assert parade.dtype == np.uint8
+
+
+
+def test_rgb_parade_auto_scales_to_10000_above_1000():
+    linear_low = np.full((8, 8, 3), 850.0, dtype=np.float64)
+    assert resolve_parade_max_nits(linear_low, requested_max_nits=1000.0) == 1000.0
+
+    linear_high = np.full((8, 8, 3), 1500.0, dtype=np.float64)
+    assert resolve_parade_max_nits(linear_high, requested_max_nits=1000.0) == 10000.0
+    assert resolve_parade_max_nits(linear_high, requested_max_nits=1000.0, auto_scale_above_1000=False) == 1000.0
