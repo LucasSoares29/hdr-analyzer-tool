@@ -45,18 +45,19 @@ def save_hdr_pq_png(
     def _c(val: float) -> int:
         return int(round(val * 50000.0))
 
+    # PNG 3rd Edition (mDCV): ordem R, G, B (maior coordenada x primeiro), depois D65
+    rx, ry = PRIMARIES_REC2020[0]
     gx, gy = PRIMARIES_REC2020[1]
     bx, by = PRIMARIES_REC2020[2]
-    rx, ry = PRIMARIES_REC2020[0]
     wx, wy = D65_WHITE
     max_disp = int(round(max(master_peak_nits, float(max_cll)) * 10000.0))
     min_disp = 1
 
     mdcv = struct.pack(
         ">HHHHHHHHII",
+        _c(rx), _c(ry),
         _c(gx), _c(gy),
         _c(bx), _c(by),
-        _c(rx), _c(ry),
         _c(wx), _c(wy),
         max_disp,
         min_disp,

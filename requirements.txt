@@ -1,5 +1,6 @@
 numpy>=1.24.0
 Pillow>=10.0.0
 imagecodecs>=2023.9.18
+pytest
 # Opcional (fallback para leitura de .jxr caso não use imagecodecs):
 # opencv-python>=4.8.0

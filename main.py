@@ -21,79 +21,76 @@ def main():
     msg = get_messages(pre_args.lang)
 
     parser = argparse.ArgumentParser(description=msg["cli_desc"])
-    parser.add_argument("input_file", help="Arquivo HDR (.png 16-bit ou .jxr)")
-    parser.add_argument("--eotf", choices=["auto", "pq", "hlg"], default="auto")
-    parser.add_argument("--hlg-peak-nits", type=float, default=1000.0)
-    parser.add_argument(
-        "--png-output",
-        help="Caminho de saída do PNG BT.2100 PQ convertido (padrão automático para .jxr)",
-    )
-    parser.add_argument(
-        "--convert-to-sdr",
-        action="store_true",
-        help="Exporta PNG 8-bit SDR tone-mapped com sufixo _sdr",
-    )
+    parser.add_argument("input_file", help=msg["help_input_file"])
+    parser.add_argument("--eotf", choices=["auto", "pq", "hlg"], default="auto", help=msg["help_eotf"])
+    parser.add_argument("--hlg-peak-nits", type=float, default=1000.0, help=msg["help_hlg_peak"])
+    parser.add_argument("--strict-hdr", action="store_true", help=msg["help_strict_hdr"])
+    parser.add_argument("--png-output", help=msg["help_png_output"])
+    parser.add_argument("--convert-to-sdr", action="store_true", help=msg["help_convert_to_sdr"])
     parser.add_argument(
         "--tone-mapping",
         choices=["mobius", "hable", "reinhard", "clip"],
         default="mobius",
-        help="Curva de tone-mapping SDR (padrão: mobius)",
+        help=msg["help_tone_mapping"],
     )
+    parser.add_argument("--sdr-output", help=msg["help_sdr_output"])
+    parser.add_argument("--heatmap-output", help=msg["help_heatmap_output"])
     parser.add_argument(
-        "--sdr-output",
-        help="Caminho opcional do PNG SDR (sempre normalizado para terminar em _sdr.png)",
+        "--heatmap-config",
+        default=str(ROOT_DIR / "heatmap_bands.ini"),
+        help=msg["help_heatmap_config"],
     )
-    parser.add_argument(
-        "--heatmap-output",
-        help="Caminho de saída do heatmap PNG (padrão: <arquivo>_heatmap.png)",
-    )
-    parser.add_argument(
-        "--gamut-output",
-        help="Caminho de saída do mapa de gamut PNG (padrão: <arquivo>_gamut_analysis.png)",
-    )
-    parser.add_argument(
-        "--parade-output",
-        help="Caminho de saída do RGB Parade PNG (padrão: <arquivo>_parade.png)",
-    )
+    parser.add_argument("--heatmap-bands", type=int, default=None, help=msg["help_heatmap_bands"])
+    parser.add_argument("--gamut-output", help=msg["help_gamut_output"])
+    parser.add_argument("--parade-output", help=msg["help_parade_output"])
     parser.add_argument(
         "--parade-max-nits",
         type=float,
         default=1000.0,
-        help="Pico máximo da escala do RGB Parade em nits (padrão e limite máximo: 1000)",
+        help=msg["help_parade_max_nits"],
     )
     parser.add_argument(
         "--legend-size",
         choices=["normal", "large"],
         default="normal",
-        help="Tamanho das legendas de heatmap e gamut (padrão: normal; large = 2x)",
+        help=msg["help_legend_size"],
     )
     parser.add_argument(
         "--lang",
         choices=["pt-br", "en"],
         default="pt-br",
-        help="Idioma das legendas/overlays e saída do CLI (padrão: pt-br; opções: pt-br, en)",
+        help=msg["help_lang"],
     )
     args = parser.parse_args()
     msg = get_messages(args.lang)
 
-    if args.parade_max_nits <= 0 or args.parade_max_nits > 1000.0:
+    if args.parade_max_nits <= 0 or args.parade_max_nits > 10000.0:
         parser.error(msg["parade_range_error"])
 
-    _, _, _, _, metrics = process_hdr_image(
-        input_path=args.input_file,
-        output_heatmap=args.heatmap_output,
-        output_gamut=args.gamut_output,
-        output_parade=args.parade_output,
-        parade_max_nits=args.parade_max_nits,
-        legend_size=args.legend_size,
-        lang=args.lang,
-        output_png=args.png_output,
-        convert_to_sdr=args.convert_to_sdr,
-        output_sdr=args.sdr_output,
-        tone_mapping=args.tone_mapping,
-        eotf=args.eotf,
-        hlg_peak_nits=args.hlg_peak_nits,
-    )
+    if args.heatmap_bands is not None and args.heatmap_bands < 1:
+        parser.error(msg["heatmap_bands_error"])
+
+    try:
+        _, _, _, _, metrics = process_hdr_image(
+            input_path=args.input_file,
+            output_heatmap=args.heatmap_output,
+            heatmap_config=args.heatmap_config,
+            heatmap_bands=args.heatmap_bands,
+            output_gamut=args.gamut_output,
+            output_parade=args.parade_output,
+            parade_max_nits=args.parade_max_nits,
+            legend_size=args.legend_size,
+            lang=args.lang,
+            output_png=args.png_output,
+            convert_to_sdr=args.convert_to_sdr,
+            output_sdr=args.sdr_output,
+            tone_mapping=args.tone_mapping,
+            eotf=args.eotf,
+            hlg_peak_nits=args.hlg_peak_nits,
+            strict_hdr=args.strict_hdr,
+        )
+    except (ValueError, RuntimeError) as exc:
+        parser.error(str(exc))
 
     print(msg["summary"])
     for k, v in metrics.items():
