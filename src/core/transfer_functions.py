@@ -53,11 +53,14 @@ def hlg_eotf_nits(signal: np.ndarray, peak_nits: float = 1000.0) -> np.ndarray:
     return scene * ootf_gain[..., None]
 
 
-def detect_transfer_function(signal: np.ndarray) -> tuple[str, float]:
+def detect_transfer_function(signal: np.ndarray, bit_depth: int = 16) -> tuple[str, float]:
     """
-    Heurística de fallback quando não há metadata CICP/container:
-    PQ concentra difuso (~203 nits) próximo de ~0.508; HLG costuma ter mediana maior.
+    Heurística de fallback quando não há chunk cICP no PNG.
+    Imagens <= 8-bit sem cICP nunca recebem confiança alta de PQ.
     """
+    if bit_depth <= 8:
+        return "pq", 0.15
+
     luma = np.tensordot(np.clip(signal, 0.0, 1.0), REC2020_LUMA, axes=([-1], [0]))
     valid = luma[luma > 0.01]
     if valid.size < 64:
@@ -65,9 +68,20 @@ def detect_transfer_function(signal: np.ndarray) -> tuple[str, float]:
 
     p50 = float(np.median(valid))
     p95 = float(np.percentile(valid, 95))
+    p99 = float(np.percentile(valid, 99))
+    frac_75 = float(np.mean(valid >= 0.75))
+    frac_90 = float(np.mean(valid >= 0.90))
+
+    # Conteúdo PQ típico (incluindo cenas bright com picos de 800-1000+ nits)
+    if p99 >= 0.72 and (p95 >= 0.55 or frac_75 > 0.005):
+        confidence = min(0.92, 0.65 + 0.25 * min(1.0, (p99 - 0.70) / 0.25))
+        return "pq", confidence
+
+    # HLG tende a ter corpo mais alto e uniforme sem cauda extrema próxima de 1.0
+    if p50 >= 0.62 and frac_90 < 0.02:
+        return "hlg", 0.68
 
     if p50 < 0.56 and p95 > 0.70:
         return "pq", 0.72
-    if p50 >= 0.62:
-        return "hlg", 0.68
-    return "pq", 0.50
+
+    return "pq", 0.45

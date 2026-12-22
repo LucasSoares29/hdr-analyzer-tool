@@ -1,21 +1,14 @@
 """Overlays gráficos para legenda de nits e diagrama CIE 1931 no mapa de gamut."""
 
+import math
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from src.analysis.nit_heatmap import build_nit_colorbar_rgb
+from src.analysis.nit_heatmap import DEFAULT_BANDS, NitBand, build_nit_colorbar_rgb
 from src.core.colorimetry import CIE_LOCUS_XY, PRIMARIES_REC2020, PRIMARIES_REC709
 
 OVERLAY_TEXTS = {
     "pt-br": {
-        "nit_bands": [
-            ("0-100: SDR (preto->branco)", (220, 220, 220)),
-            ("100-203: Paper White (ciano->azul)", (60, 180, 255)),
-            ("203-400: HDR básico (verde)", (80, 235, 110)),
-            ("400-600: HDR interm. (amarelo)", (255, 230, 60)),
-            ("600-1000: Picos (laranja->verm.)", (255, 95, 45)),
-            (">1000: Ultra HDR (rosa/mag./roxo)", (235, 90, 255)),
-        ],
         "gamut_title": "CIE Gamut vs Rec.709",
         "in_rec709": "Dentro Rec.709",
         "outside_rec709": "Fora Rec.709",
@@ -24,14 +17,6 @@ OVERLAY_TEXTS = {
         "gamut_hint": "Cinza = <=709 | Cor = >709",
     },
     "en": {
-        "nit_bands": [
-            ("0-100: SDR (black->white)", (220, 220, 220)),
-            ("100-203: Diffuse White (cyan->blue)", (60, 180, 255)),
-            ("203-400: Base HDR (green)", (80, 235, 110)),
-            ("400-600: Mid HDR (yellow)", (255, 230, 60)),
-            ("600-1000: Highlights (orange->red)", (255, 95, 45)),
-            (">1000: Specular/Ultra (pink/mag./purple)", (235, 90, 255)),
-        ],
         "gamut_title": "CIE Gamut vs Rec.709",
         "in_rec709": "Inside Rec.709",
         "outside_rec709": "Outside Rec.709",
@@ -74,9 +59,14 @@ def add_nit_legend(
     eotf: str,
     legend_size: str = "normal",
     lang: str = "pt-br",
+    bands: list[NitBand] | tuple[NitBand, ...] | None = None,
 ) -> np.ndarray:
     scale = _resolve_scale(legend_size)
-    texts = _resolve_lang(lang)
+    lang_key = (lang or "pt-br").lower().strip()
+    _resolve_lang(lang_key)
+    active_bands = list(bands) if bands else list(DEFAULT_BANDS)
+    n_bands = max(1, len(active_bands))
+    rows = int(math.ceil(n_bands / 2.0))
 
     base = Image.fromarray(image_rgb).convert("RGBA")
     overlay = Image.new("RGBA", base.size, (0, 0, 0, 0))
@@ -88,7 +78,7 @@ def add_nit_legend(
     w, h = base.size
     margin = 10 * scale
     box_w = min(440 * scale, max(240 * scale, w - 2 * margin))
-    box_h = 212 * scale
+    box_h = (108 + rows * 18) * scale
     x0 = margin
     y0 = max(margin, h - box_h - margin)
 
@@ -117,7 +107,7 @@ def add_nit_legend(
     bar_w = box_w - 24 * scale
     bar_y0 = y0 + 70 * scale
     bar_h = 18 * scale
-    bar_img = Image.fromarray(build_nit_colorbar_rgb(bar_w, bar_h), mode="RGB").convert("RGBA")
+    bar_img = Image.fromarray(build_nit_colorbar_rgb(bar_w, bar_h, bands=active_bands), mode="RGB").convert("RGBA")
     overlay.alpha_composite(bar_img, (bar_x0, bar_y0))
     draw.rectangle(
         [bar_x0, bar_y0, bar_x0 + bar_w, bar_y0 + bar_h],
@@ -125,8 +115,7 @@ def add_nit_legend(
         width=max(1, scale),
     )
 
-    ticks = ["0", "100", "203", "400", "600", "1k", "10k"]
-    n_bands = 6
+    ticks = [b.tick_label for b in active_bands] + [f"{active_bands[-1].max_nits:g}"]
     for i, label in enumerate(ticks):
         tx = bar_x0 + int(round((i / n_bands) * bar_w))
         draw.line(
@@ -142,14 +131,15 @@ def add_nit_legend(
             font=font_small,
         )
 
-    bands_desc = texts["nit_bands"]
     list_y0 = bar_y0 + bar_h + 22 * scale
     col_w = bar_w // 2
-    for idx, (desc, swatch) in enumerate(bands_desc):
+    for idx, band in enumerate(active_bands):
         col = idx % 2
         row = idx // 2
         cx = bar_x0 + col * col_w
         cy = list_y0 + row * 18 * scale
+        desc = band.label_en if lang_key == "en" else band.label_pt
+        swatch = band.color_end
         draw.rectangle([cx, cy + 3 * scale, cx + 10 * scale, cy + 13 * scale], fill=(*swatch, 255))
         draw.text((cx + 14 * scale, cy), desc, fill=(235, 238, 244, 255), font=font_small)
 

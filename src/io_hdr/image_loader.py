@@ -1,6 +1,8 @@
 """Carga de imagens HDR (PNG 16-bit e JXR scRGB linear -> BT.2100 PQ)."""
 
+from dataclasses import dataclass
 from pathlib import Path
+import struct
 import numpy as np
 from PIL import Image
 
@@ -17,6 +19,59 @@ try:
     import imagecodecs  # type: ignore
 except ImportError:
     imagecodecs = None
+
+
+@dataclass(frozen=True)
+class PngHdrMetadata:
+    color_primaries: int | None = None
+    transfer_function: str | None = None
+    master_peak_nits: float | None = None
+    bit_depth: int = 8
+
+
+def parse_png_hdr_metadata(path: Path) -> PngHdrMetadata:
+    """Lê chunks IHDR (bit_depth), cICP e mDCV de um PNG quando presentes."""
+    primaries = None
+    transfer = None
+    master_peak = None
+    bit_depth = 8
+
+    with open(path, "rb") as f:
+        sig = f.read(8)
+        if sig != b"\x89PNG\r\n\x1a\n":
+            return PngHdrMetadata()
+
+        while True:
+            hdr = f.read(8)
+            if len(hdr) < 8:
+                break
+            length, chunk_type = struct.unpack(">I4s", hdr)
+            data = f.read(length)
+            f.read(4)  # CRC
+
+            if chunk_type == b"IHDR" and len(data) >= 9:
+                bit_depth = int(data[8])
+            elif chunk_type == b"cICP" and len(data) >= 4:
+                cp, tc, _mc, _fr = struct.unpack(">BBBB", data[:4])
+                primaries = cp
+                if tc == 16:
+                    transfer = "pq"
+                elif tc == 18:
+                    transfer = "hlg"
+            elif chunk_type == b"mDCV" and len(data) >= 24:
+                max_disp = struct.unpack(">I", data[16:20])[0]
+                if max_disp > 0:
+                    master_peak = max_disp / 10000.0
+
+            if chunk_type == b"IEND":
+                break
+
+    return PngHdrMetadata(
+        color_primaries=primaries,
+        transfer_function=transfer,
+        master_peak_nits=master_peak,
+        bit_depth=bit_depth,
+    )
 
 
 def load_jxr_scrgb(path: Path, lang: str = "pt-br") -> np.ndarray:
@@ -45,11 +100,19 @@ def load_jxr_scrgb(path: Path, lang: str = "pt-br") -> np.ndarray:
     return arr.astype(np.float64)
 
 
-def _load_png_preserving_bit_depth(path: Path) -> np.ndarray:
-    """Carrega PNG preservando 16-bit quando possível (evitando truncamento do PIL.convert)."""
+def _load_png_preserving_bit_depth(
+    path: Path,
+    bit_depth: int = 8,
+    lang: str = "pt-br",
+    strict_hdr: bool = False,
+) -> np.ndarray:
+    """Carrega PNG preservando 16-bit via imagecodecs; expõe falha/aviso em vez de degradar em silêncio."""
+    msg = get_messages(lang)
+    raw_bytes = path.read_bytes()
+
     if imagecodecs is not None:
         try:
-            arr = np.asarray(imagecodecs.imread(path.read_bytes()))
+            arr = np.asarray(imagecodecs.imread(raw_bytes))
             if arr.ndim == 2:
                 arr = np.repeat(arr[..., None], 3, axis=-1)
             elif arr.shape[-1] >= 4:
@@ -59,8 +122,15 @@ def _load_png_preserving_bit_depth(path: Path) -> np.ndarray:
                 scale = float(np.iinfo(arr.dtype).max)
                 return arr.astype(np.float64) / scale
             return np.clip(arr.astype(np.float64), 0.0, 1.0)
-        except Exception:
-            pass
+        except Exception as exc:
+            if bit_depth > 8:
+                if strict_hdr:
+                    raise RuntimeError(msg["png_16bit_fallback_warn"].format(err=exc)) from exc
+                print(msg["png_16bit_fallback_warn"].format(err=exc))
+    elif bit_depth > 8:
+        if strict_hdr:
+            raise RuntimeError(msg["png_16bit_missing_imagecodecs"])
+        print(msg["png_16bit_missing_imagecodecs"])
 
     with Image.open(path) as img:
         if img.mode == "I;16":
@@ -81,9 +151,10 @@ def _load_png_preserving_bit_depth(path: Path) -> np.ndarray:
 def load_hdr_image(
     path: str | Path,
     lang: str = "pt-br",
-) -> tuple[np.ndarray, bool, np.ndarray | None]:
+    strict_hdr: bool = False,
+) -> tuple[np.ndarray, bool, np.ndarray | None, PngHdrMetadata | None]:
     """
-    Retorna (signal_01, is_jxr, linear_2020_nits_or_none).
+    Retorna (signal_01, is_jxr, linear_2020_nits_or_none, png_metadata_or_none).
     Para .jxr, converte scRGB linear estendido (Rec.709, 1.0 = 80 nits) para
     Rec.2020 nits SEM cortar componentes negativos antes da matriz de primárias.
     """
@@ -95,8 +166,14 @@ def load_hdr_image(
     ext = p.suffix.lower()
 
     if ext == ".png":
-        signal = _load_png_preserving_bit_depth(p)
-        return signal, False, None
+        meta = parse_png_hdr_metadata(p)
+        signal = _load_png_preserving_bit_depth(
+            p,
+            bit_depth=meta.bit_depth,
+            lang=lang,
+            strict_hdr=strict_hdr,
+        )
+        return signal, False, None, meta
 
     if ext == ".jxr":
         print(msg["jxr_detect"])
@@ -108,6 +185,6 @@ def load_hdr_image(
         linear_2020_nits = np.maximum(linear_2020_nits, 0.0)
 
         pq_signal = pq_oetf_from_nits(linear_2020_nits)
-        return pq_signal, True, linear_2020_nits
+        return pq_signal, True, linear_2020_nits, None
 
     raise ValueError(msg["unsupported_format"].format(ext=ext))

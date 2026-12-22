@@ -5,13 +5,18 @@ import numpy as np
 from PIL import Image
 
 from src.analysis.gamut_analysis import analyze_gamut_rec2020
-from src.analysis.nit_heatmap import create_nit_heatmap
+from src.analysis.nit_heatmap import create_nit_heatmap, load_heatmap_bands
 from src.analysis.overlays import add_gamut_overlay, add_nit_legend
 from src.analysis.rgb_parade import create_rgb_parade
 from src.core.colorimetry import REC2020_LUMA
 from src.core.i18n import get_messages
 from src.core.tone_mapping import hdr_to_sdr_rgb8, resolve_sdr_output_path
-from src.core.transfer_functions import detect_transfer_function, hlg_eotf_nits, pq_eotf_nits
+from src.core.transfer_functions import (
+    detect_transfer_function,
+    hlg_eotf_nits,
+    pq_eotf_nits,
+    pq_oetf_from_nits,
+)
 from src.io_hdr.hdr_png_writer import compute_hdr_metadata_nits, save_hdr_pq_png
 from src.io_hdr.image_loader import load_hdr_image
 
@@ -19,6 +24,8 @@ from src.io_hdr.image_loader import load_hdr_image
 def process_hdr_image(
     input_path: str,
     output_heatmap: str | None = None,
+    heatmap_config: str | None = None,
+    heatmap_bands: int | None = None,
     output_gamut: str | None = None,
     output_parade: str | None = None,
     parade_max_nits: float = 1000.0,
@@ -30,10 +37,15 @@ def process_hdr_image(
     tone_mapping: str = "mobius",
     eotf: str = "auto",
     hlg_peak_nits: float = 1000.0,
+    strict_hdr: bool = False,
 ):
     msg = get_messages(lang)
     inp = Path(input_path)
-    signal, is_jxr, linear_2020_from_jxr = load_hdr_image(inp, lang=lang)
+    signal, is_jxr, linear_2020_from_jxr, png_meta = load_hdr_image(
+        inp,
+        lang=lang,
+        strict_hdr=strict_hdr,
+    )
 
     if is_jxr and linear_2020_from_jxr is not None:
         eotf_resolved = "pq"
@@ -52,25 +64,62 @@ def process_hdr_image(
             quantize_10bit=True,
         )
     else:
+        is_8bit_no_cicp = bool(
+            png_meta is not None
+            and png_meta.bit_depth <= 8
+            and png_meta.transfer_function is None
+        )
+
+        if is_8bit_no_cicp and strict_hdr:
+            raise ValueError(msg["sdr_8bit_rejected"])
+
         if eotf == "auto":
-            eotf_resolved, confidence = detect_transfer_function(signal)
-            print(msg["eotf_detected"].format(eotf=eotf_resolved, confidence=confidence))
+            if png_meta and png_meta.transfer_function:
+                eotf_resolved = png_meta.transfer_function
+                print(
+                    msg["eotf_from_cicp"].format(
+                        eotf=eotf_resolved,
+                        primaries=png_meta.color_primaries if png_meta.color_primaries is not None else "n/a",
+                    )
+                )
+            else:
+                bit_depth = png_meta.bit_depth if png_meta else 16
+                eotf_resolved, confidence = detect_transfer_function(signal, bit_depth=bit_depth)
+                print(msg["eotf_detected"].format(eotf=eotf_resolved, confidence=confidence))
+                if is_8bit_no_cicp:
+                    print(msg["sdr_8bit_warn"])
+                else:
+                    print(msg["eotf_fallback_warn"].format(eotf=eotf_resolved))
         else:
             eotf_resolved = eotf.lower()
+            if is_8bit_no_cicp:
+                print(msg["sdr_8bit_warn"])
+
+        effective_hlg_peak = (
+            png_meta.master_peak_nits
+            if (hlg_peak_nits == 1000.0 and png_meta and png_meta.master_peak_nits)
+            else hlg_peak_nits
+        )
 
         if eotf_resolved == "pq":
             linear_nits = pq_eotf_nits(signal)
         elif eotf_resolved == "hlg":
-            linear_nits = hlg_eotf_nits(signal, peak_nits=hlg_peak_nits)
+            linear_nits = hlg_eotf_nits(signal, peak_nits=effective_hlg_peak)
         else:
             raise ValueError(msg["invalid_eotf"].format(eotf=eotf_resolved))
 
         max_cll, max_fall = compute_hdr_metadata_nits(linear_nits)
 
-        if output_png and eotf_resolved == "pq":
+        if output_png:
+            if eotf_resolved == "pq":
+                pq_to_save = signal
+                print(msg["export_pq_png"].format(dest=output_png))
+            else:
+                pq_to_save = pq_oetf_from_nits(linear_nits)
+                print(msg["export_hlg_as_pq_png"].format(dest=output_png))
             save_hdr_pq_png(
                 output_png,
-                signal,
+                pq_to_save,
                 max_cll=max_cll,
                 max_fall=max_fall,
                 master_peak_nits=max(1000.0, float(max_cll)),
@@ -103,12 +152,24 @@ def process_hdr_image(
     max_nits = float(np.max(y_nits))
     avg_nits = float(np.mean(y_nits))
 
-    heatmap_rgb = create_nit_heatmap(linear_nits)
+    bands = load_heatmap_bands(config_path=heatmap_config, band_count=heatmap_bands)
+    heatmap_rgb = create_nit_heatmap(linear_nits, bands=bands)
     heatmap_final = add_nit_legend(
-        heatmap_rgb, max_nits, avg_nits, eotf_resolved, legend_size=legend_size, lang=lang
+        heatmap_rgb,
+        max_nits,
+        avg_nits,
+        eotf_resolved,
+        legend_size=legend_size,
+        lang=lang,
+        bands=bands,
     )
 
-    gamut_rgb, gamut_stats, xy_points = analyze_gamut_rec2020(linear_nits, source_signal=signal)
+    gamut_rgb, gamut_stats, xy_points = analyze_gamut_rec2020(
+        linear_nits,
+        source_signal=signal,
+        sdr_preview_rgb8=sdr_rgb8,
+        tone_mapping=tone_mapping,
+    )
     gamut_final = add_gamut_overlay(
         gamut_rgb, gamut_stats, xy_points=xy_points, legend_size=legend_size, lang=lang
     )
