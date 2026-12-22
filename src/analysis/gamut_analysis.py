@@ -43,9 +43,10 @@ def analyze_gamut_rec2020(
     max_points: int = 8000,
 ) -> tuple[np.ndarray, dict[str, float], np.ndarray]:
     """
-    Calcula percentuais de pixels dentro/fora de Rec.709, P3-only e Rec.2020-only,
-    gera o mapa visual sobre uma base SDR tone-mapped (evitando altas luzes lavadas
-    de PQ cru) e retorna amostra de coordenadas CIE xy para overlay.
+    Calcula percentuais de pixels dentro/fora de Rec.709, P3-only e Rec.2020-only.
+    Na saída visual:
+      - Pixels dentro do Rec.709: tons de cinza (base SDR tone-mapped).
+      - Pixels fora do Rec.709: cor original da base SDR tone-mapped.
     """
     arr = np.maximum(np.asarray(linear_nits, dtype=np.float64), 0.0)
     h, w, _ = arr.shape
@@ -64,16 +65,10 @@ def analyze_gamut_rec2020(
 
     # Conversão linear Rec.2020 -> Rec.709 preservando negativos para detectar fora do gamut
     rec709_lin = np.tensordot(arr, MAT_2020_TO_709, axes=([-1], [1]))
-    eps = 1e-4
-    outside_709 = np.any((rec709_lin < -eps) | (rec709_lin > 1.0 + eps * 100.0), axis=-1)
-    inside_709 = ~outside_709
-
-    # Luminância e cromaticidade aproximada via primárias Rec.2020 / D65
-    y_nits = np.tensordot(arr, REC2020_LUMA, axes=([-1], [0]))
     rgb_sum = np.sum(arr, axis=-1)
     active = rgb_sum > 1e-6
 
-    # Coordenadas xy para estatística P3 vs Rec.2020
+    # Coordenadas xy aproximadas via primárias Rec.2020 / D65
     prim_xy = np.array(
         [
             [0.708, 0.292],  # R Rec.2020
@@ -88,15 +83,22 @@ def analyze_gamut_rec2020(
 
     flat_xy = xy_map.reshape(-1, 2)
     flat_active = active.reshape(-1)
-    flat_outside = outside_709.reshape(-1)
 
     in_p3 = _points_in_triangle_mask(flat_xy, PRIMARIES_P3)
     in_709_tri = _points_in_triangle_mask(flat_xy, PRIMARIES_REC709)
+
+    # Fora de Rec.709 por cromaticidade (negativos na conversão linear OU fora do triângulo Rec.709)
+    eps = 1e-4
+    outside_709_lin = np.any(rec709_lin < -eps, axis=-1)
+    outside_709_tri = (~in_709_tri).reshape(h, w)
+    outside_709 = active & (outside_709_lin | outside_709_tri)
+    inside_709 = ~outside_709
 
     total_px = float(h * w)
     in_709_pct = float(np.sum(inside_709) / total_px * 100.0)
     outside_709_pct = float(np.sum(outside_709) / total_px * 100.0)
 
+    flat_outside = outside_709.reshape(-1)
     active_out = flat_active & flat_outside
     p3_only_mask = active_out & in_p3 & (~in_709_tri)
     rec2020_only_mask = active_out & (~in_p3)
@@ -104,16 +106,13 @@ def analyze_gamut_rec2020(
     p3_only_pct = float(np.sum(p3_only_mask) / total_px * 100.0)
     rec2020_only_pct = float(np.sum(rec2020_only_mask) / total_px * 100.0)
 
-    # Composição visual: pixels dentro do Rec.709 em cinza neutro; fora em destaque cromático
+    # Composição visual:
+    # - Dentro do Rec.709 -> tons de cinza
+    # - Fora do Rec.709   -> cor original da base SDR tone-mapped
     gray = np.tensordot(base_rgb, REC2020_LUMA, axes=([-1], [0]))
     gray_rgb = np.repeat(gray[..., None], 3, axis=-1)
 
-    # Realce suave sobre a base SDR tone-mapped para não lavar altas luzes
-    highlight_boost = np.clip(y_nits / 1000.0, 0.0, 1.0)[..., None]
-    wide_tint = np.array([255.0, 90.0, 185.0], dtype=np.float64)
-    wide_rgb = np.clip(base_rgb * 0.55 + wide_tint * (0.25 + 0.25 * highlight_boost), 0.0, 255.0)
-
-    out_rgb = np.where(outside_709[..., None], wide_rgb, gray_rgb).astype(np.uint8)
+    out_rgb = np.where(outside_709[..., None], base_rgb, gray_rgb).astype(np.uint8)
 
     # Amostra de pontos para o diagrama CIE no overlay
     candidate_idx = np.flatnonzero(flat_active)
