@@ -44,24 +44,54 @@ def _build_tick_values(min_nits: float, max_nits: float, diffuse_white_nits: flo
     return ticks
 
 
+def resolve_parade_max_nits(
+    linear_nits: np.ndarray,
+    requested_max_nits: float = 1000.0,
+    auto_scale_above_1000: bool = True,
+) -> float:
+    """
+    Resolve o teto efetivo do RGB Parade.
+    Quando auto_scale_above_1000=True, se o sinal contiver picos acima de
+    requested_max_nits (ex.: > 1000 nits em capturas de jogos/mastering HDR),
+    expande a escala para 10000.0 nits em vez de travar em 1000 nits.
+    """
+    base_max = float(np.clip(requested_max_nits, 1.0, 10000.0))
+    if not auto_scale_above_1000:
+        return base_max
+
+    arr = np.asarray(linear_nits, dtype=np.float64)
+    if arr.size == 0:
+        return base_max
+
+    peak_nits = float(np.max(np.nan_to_num(arr[..., :3], nan=0.0, posinf=10000.0, neginf=0.0)))
+    if peak_nits > base_max:
+        return 10000.0
+    return base_max
+
+
 def create_rgb_parade(
     linear_nits: np.ndarray,
     max_nits: float = 1000.0,
     diffuse_white_nits: float = 203.0,
     width: int = 1280,
     height: int = 680,
+    auto_scale_above_1000: bool = True,
 ) -> np.ndarray:
     """
-    Gera um RGB Parade HDR em escala logarítmica (0..max_nits, suportando até 10000 nits)
+    Gera um RGB Parade HDR em escala logarítmica (0..effective_max_nits, até 10000 nits)
     com linha horizontal branca de referência no branco difuso (padrão: 203 nits).
     """
-    max_nits = float(np.clip(max_nits, 1.0, 10000.0))
     min_nits = 1.0
-
     arr = np.maximum(np.asarray(linear_nits, dtype=np.float64), 0.0)
     if arr.ndim != 3 or arr.shape[-1] < 3:
         raise ValueError("linear_nits deve ter formato (H, W, >=3)")
     rgb = arr[..., :3]
+
+    effective_max_nits = resolve_parade_max_nits(
+        rgb,
+        requested_max_nits=max_nits,
+        auto_scale_above_1000=auto_scale_above_1000,
+    )
 
     margin_left = 72
     margin_right = 24
@@ -77,7 +107,7 @@ def create_rgb_parade(
 
     canvas = np.full((height, width, 3), 14, dtype=np.uint8)
     log_min = math.log10(min_nits)
-    log_max = math.log10(max(max_nits, min_nits + 1e-6))
+    log_max = math.log10(max(effective_max_nits, min_nits + 1e-6))
     denom = max(log_max - log_min, 1e-9)
 
     pane_colors = [
@@ -141,7 +171,7 @@ def create_rgb_parade(
         draw.rectangle([px0, margin_top, px0 + cur_pane_w, margin_top + plot_h], outline=(70, 76, 90))
         draw.text((px0 + 6, margin_top - 22), labels[ch], fill=pane_colors[ch], font=font_title)
 
-    ticks = _build_tick_values(min_nits, max_nits, diffuse_white_nits)
+    ticks = _build_tick_values(min_nits, effective_max_nits, diffuse_white_nits)
     for t_val in ticks:
         ratio = (math.log10(max(t_val, min_nits)) - log_min) / denom
         y = margin_top + int(round((1.0 - np.clip(ratio, 0.0, 1.0)) * (plot_h - 1)))
@@ -159,7 +189,7 @@ def create_rgb_parade(
         draw.text((8, max(margin_top - 6, y - 7)), label, fill=text_color, font=font)
 
     title = (
-        f"HDR RGB Parade (log10, {min_nits:g}-{_format_nit_tick(max_nits)} nits "
+        f"HDR RGB Parade (log10, {min_nits:g}-{_format_nit_tick(effective_max_nits)} nits "
         f"| ref: {diffuse_white_nits:g} nits)"
     )
     draw.text((margin_left, height - 24), title, fill=(215, 220, 230), font=font)

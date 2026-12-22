@@ -174,7 +174,12 @@ def process_hdr_image(
         gamut_rgb, gamut_stats, xy_points=xy_points, legend_size=legend_size, lang=lang
     )
 
-    parade_final = create_rgb_parade(linear_nits, max_nits=parade_max_nits, diffuse_white_nits=203.0)
+    parade_final = create_rgb_parade(
+        linear_nits,
+        max_nits=parade_max_nits,
+        diffuse_white_nits=203.0,
+        auto_scale_above_1000=True,
+    )
 
     heatmap_dest = Path(output_heatmap) if output_heatmap else inp.with_name(f"{inp.stem}_heatmap.png")
     heatmap_dest.parent.mkdir(parents=True, exist_ok=True)
